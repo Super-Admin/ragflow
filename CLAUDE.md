@@ -11,6 +11,55 @@ RAGFlow is an open-source RAG (Retrieval-Augmented Generation) engine based on d
 - Microservices architecture with Docker deployment
 - Multiple data stores (MySQL, Elasticsearch/Infinity, Redis, MinIO)
 
+## Quick Start (Installation & Usage)
+
+### Prerequisites
+
+- Docker >= 24.0.0 & Docker Compose >= v2.26.1
+- CPU >= 4 核, RAM >= 16 GB, 磁盘 >= 50 GB
+- 仅支持 x86 平台
+
+### Docker Deployment (推荐)
+
+```bash
+# 1. 克隆仓库
+git clone https://github.com/infiniflow/ragflow.git
+cd ragflow
+
+# 2. 设置系统参数
+sudo sysctl -w vm.max_map_count=262144
+
+# 3. 启动服务
+cd docker
+docker compose -f docker-compose.yml up -d
+
+# 4. 访问
+# Web UI: http://localhost:9380
+# API: http://localhost:9380/api/v1/
+```
+
+### 本地开发环境
+
+```bash
+# 安装 Python 依赖
+uv sync --python 3.13 --all-extras
+uv run python3 download_deps.py
+pre-commit install
+
+# 启动依赖服务
+docker compose -f docker/docker-compose-base.yml up -d
+
+# 运行后端
+source .venv/bin/activate
+export PYTHONPATH=$(pwd)
+bash docker/launch_backend_service.sh
+
+# 运行前端
+cd web
+npm install
+npm run dev  # 开发服务器 http://localhost:8000
+```
+
 ## Architecture
 
 ### Backend (`/api/`)
@@ -44,6 +93,15 @@ RAGFlow is an open-source RAG (Retrieval-Augmented Generation) engine based on d
 - shadcn/ui components
 - State management with Zustand
 - Tailwind CSS for styling
+
+## Key Configuration Files
+
+| 配置文件 | 作用 |
+|----------|------|
+| `docker/.env` | 端口、密码、GPU 设置 |
+| `docker/service_conf.yaml.template` | 后端服务配置 |
+| `pyproject.toml` | Python dependencies and project configuration |
+| `web/package.json` | Frontend dependencies and scripts |
 
 ## Common Development Commands
 
@@ -96,13 +154,6 @@ docker logs -f ragflow-server
 docker build --platform linux/amd64 -f Dockerfile -t infiniflow/ragflow:nightly .
 ```
 
-## Key Configuration Files
-
-- `docker/.env` - Environment variables for Docker deployment
-- `docker/service_conf.yaml.template` - Backend service configuration
-- `pyproject.toml` - Python dependencies and project configuration
-- `web/package.json` - Frontend dependencies and scripts
-
 ## Testing
 
 - **Python**: pytest with markers (p1/p2/p3 priority levels)
@@ -123,6 +174,55 @@ RAGFlow supports switching between Elasticsearch (default) and Infinity:
 - Docker & Docker Compose
 - uv package manager
 - 16GB+ RAM, 50GB+ disk space
+
+## Key Code Patterns
+
+### Document Processing Pipeline
+
+```python
+# rag/svr/task_executor.py - 核心工厂模式
+FACTORY = {
+    "general": naive,           # 通用文档
+    "paper": paper,             # 论文
+    "book": book,               # 书籍
+    "presentation": presentation, # 演示文稿
+    "manual": manual,           # 手册
+    "laws": laws,               # 法律文档
+    "qa": qa,                   # 问答对
+    "table": table,             # 表格
+    "resume": resume,           # 简历
+    "picture": picture,         # 图片
+    "one": one,                 # 单文档
+    "audio": audio,             # 音频
+    "email": email,             # 邮件
+    "tag": tag,                 # 标签
+}
+```
+
+### Hybrid Search Implementation
+
+```python
+# rag/nlp/search.py - 检索引擎
+class Dealer:
+    def __init__(self, dataStore: DocStoreConnection):
+        self.qryr = query.FulltextQueryer()  # BM25 全文检索
+        self.dataStore = dataStore            # 向量存储
+
+    async def get_vector(self, txt, emb_mdl, topk=10, similarity=0.1):
+        # 向量检索
+        qv, _ = await thread_pool_exec(emb_mdl.encode_queries, txt)
+        return MatchDenseExpr(vector_column_name, embedding_data, ...)
+```
+
+## Research Notes
+
+RAGFlow 的核心优势在于：
+1. **深度文档理解** — 不只是提取文本，而是理解结构
+2. **多路召回融合** — 向量 + 关键词 + 深层交互
+3. **可解释性** — 分块可视化、引用追溯
+4. **Agent 融合** — RAG 不是终点，而是 Agent 的能力之一
+
+## Behavioral Guidelines
 
 1. Think before acting. Read existing files before writing code.
 2. Be concise in output but thorough in reasoning.
