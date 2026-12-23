@@ -209,6 +209,7 @@ class OpenAI_APIRerank(Base):
             self.base_url = normalized_base_url.rstrip("/")
         else:
             self.base_url = urljoin(f"{normalized_base_url.rstrip('/')}/", "rerank").rstrip("/")
+        self.is_dashscope_rerank = "/services/rerank/" in self.base_url
         self.headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
         self.model_name = model_name.split("___")[0]
 
@@ -216,21 +217,38 @@ class OpenAI_APIRerank(Base):
         if not query or not texts:
             return np.zeros(len(texts), dtype=float), 0
         texts = [truncate(t, 500) for t in texts]
-        data = {
-            "model": self.model_name,
-            "query": query,
-            "documents": texts,
-            "top_n": len(texts),
-        }
+        if self.is_dashscope_rerank:
+            data = {
+                "model": self.model_name,
+                "input": {
+                    "query": query,
+                    "documents": texts,
+                },
+                "parameters": {
+                    "top_n": len(texts),
+                },
+            }
+        else:
+            data = {
+                "model": self.model_name,
+                "query": query,
+                "documents": texts,
+                "top_n": len(texts),
+            }
         token_count = 0
         for t in texts:
             token_count += num_tokens_from_string(t)
         response = requests.post(self.base_url, headers=self.headers, json=data, timeout=30)
-        response.raise_for_status()
+        if not response.ok:
+            raise requests.HTTPError(
+                f"{response.status_code} {response.reason} for url: {self.base_url} | body: {response.text[:500]}",
+                response=response,
+            )
         res = response.json()
         rank = np.zeros(len(texts), dtype=float)
         try:
-            for d in res.get("results", []):
+            results = res.get("results") or res.get("output", {}).get("results") or []
+            for d in results:
                 rank[d["index"]] = d["relevance_score"]
         except Exception as _e:
             log_exception(_e, res)
