@@ -53,6 +53,13 @@ from common.misc_utils import get_uuid, thread_pool_exec
 from api.utils.file_utils import filename_type, thumbnail
 from api.utils.web_utils import CONTENT_TYPE_MAP, html2pdf, is_valid_url, apply_safe_file_response_headers
 from common.ssrf_guard import assert_url_is_safe
+from custom_finance.config import is_finance_compliance_enabled
+from custom_finance.incremental_sync import (
+    apply_post_upload_lifecycle,
+    check_and_filter_duplicates,
+    deprecate_document,
+    parse_compliance_form_metadata,
+)
 from rag.nlp import search
 
 
@@ -601,6 +608,24 @@ async def _upload_local_documents(kb, tenant_id):
         except (json.JSONDecodeError, TypeError):
             parser_config_override = None
 
+    finance_enabled = is_finance_compliance_enabled()
+    md5_by_name = {}
+    skipped_duplicates = []
+    if finance_enabled:
+        new_file_entries, skipped_duplicates = await thread_pool_exec(
+            check_and_filter_duplicates, kb.id, file_objs
+        )
+        file_objs = [entry[0] for entry in new_file_entries]
+        md5_by_name = {entry[0].filename: entry[1] for entry in new_file_entries}
+        if not file_objs:
+            return get_result(
+                data={
+                    "action": "SKIPPED_DUPLICATE",
+                    "documents": [],
+                    "skipped_duplicates": skipped_duplicates,
+                }
+            )
+
     err, files = await thread_pool_exec(
         FileService.upload_document, kb, file_objs, tenant_id,
         parent_path=form.get("parent_path"),
@@ -617,6 +642,22 @@ async def _upload_local_documents(kb, tenant_id):
         return get_error_data_result(message=msg, code=RetCode.DATA_ERROR)
 
     files = [f[0] for f in files]  # remove the blob
+    if finance_enabled:
+        compliance_meta = parse_compliance_form_metadata(form)
+        lifecycle = await thread_pool_exec(
+            apply_post_upload_lifecycle, kb.id, files, md5_by_name, compliance_meta
+        )
+        lifecycle_by_id = {item["doc_id"]: item for item in lifecycle.get("documents", [])}
+        for doc in files:
+            info = lifecycle_by_id.get(doc.get("id"))
+            if info:
+                doc["compliance_lifecycle"] = {
+                    "action": info["action"],
+                    "superseded_doc_ids": info["superseded_doc_ids"],
+                }
+            if skipped_duplicates:
+                doc["skipped_duplicates"] = skipped_duplicates
+
     return_raw_files = request.args.get("return_raw_files", "false").lower() == "true"
 
     if return_raw_files:
@@ -2002,3 +2043,41 @@ async def download_document(document_id):
         attachment_filename=doc[0].name,
         mimetype="application/octet-stream",  # Set a default MIME type
     )
+
+
+@manager.route("/datasets/<dataset_id>/documents/<document_id>/deprecate", methods=["POST"])  # noqa: F821
+@login_required
+@add_tenant_id_to_kwargs
+async def deprecate_document_route(dataset_id, document_id, tenant_id):
+    """Mark a regulation document as deprecated without deleting it."""
+    if not is_finance_compliance_enabled():
+        return get_error_data_result(
+            message="Financial compliance lifecycle feature is disabled.",
+            code=RetCode.OPERATING_ERROR,
+        )
+    if not KnowledgebaseService.accessible(kb_id=dataset_id, user_id=tenant_id):
+        return get_error_data_result(
+            message=f"You don't own the dataset {dataset_id}.",
+            code=RetCode.AUTHENTICATION_ERROR,
+        )
+    docs = DocumentService.query(kb_id=dataset_id, id=document_id)
+    if not docs:
+        return get_error_data_result(message=f"The dataset doesn't own the document {document_id}.")
+
+    req = await get_request_json()
+    req_data = req if isinstance(req, dict) else {}
+    reason = str(req_data.get("reason") or req_data.get("deprecate_reason") or "").strip()
+    operator_id = str(req_data.get("operator_id") or tenant_id)
+    try:
+        result = await thread_pool_exec(
+            deprecate_document,
+            dataset_id,
+            document_id,
+            operator_id=operator_id,
+            reason=reason,
+        )
+        return get_result(data=result)
+    except LookupError as exc:
+        return get_error_data_result(message=str(exc), code=RetCode.DATA_ERROR)
+    except Exception as exc:
+        return server_error_response(exc)

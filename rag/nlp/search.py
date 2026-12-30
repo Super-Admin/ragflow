@@ -513,9 +513,10 @@ class Dealer:
     def rerank_by_model(self, rerank_mdl, sres, query, tkweight=0.3,
                         vtweight=0.7, cfield="content_ltks",
                         rank_feature: dict | None = None):
-        print(f"[DEBUG rerank_by_model] query={query}, tkweight={tkweight}, vtweight={vtweight}")
+        debug_enabled = logging.getLogger().isEnabledFor(logging.DEBUG)
+        logging.debug("[DEBUG rerank_by_model] query=%s, tkweight=%s, vtweight=%s", query, tkweight, vtweight)
         _, keywords = self.qryr.question(query)
-        print(f"[DEBUG rerank_by_model] keywords={keywords}")
+        logging.debug("[DEBUG rerank_by_model] keywords=%s", keywords)
 
         for i in sres.ids:
             if isinstance(sres.field[i].get("important_kwd", []), str):
@@ -527,29 +528,34 @@ class Dealer:
             important_kwd = sres.field[i].get("important_kwd", [])
             tks = content_ltks + title_tks + important_kwd
             ins_tw.append(tks)
-            print(f"[DEBUG rerank_by_model] chunk id={i}, content_ltks={len(content_ltks)}, title_tks={len(title_tks)}, important_kwd={len(important_kwd)}")
-            doc_text = remove_redundant_spaces(" ".join(tks))
-            if len(doc_text) > 100:
-                print(f"[DEBUG rerank_by_model] chunk id={i}, doc_text (first 100)={doc_text[:100]}...")
-            else:
-                print(f"[DEBUG rerank_by_model] chunk id={i}, doc_text={doc_text}")
+            if debug_enabled:
+                logging.debug(
+                    "[DEBUG rerank_by_model] chunk id=%s, content_ltks=%d, title_tks=%d, important_kwd=%d",
+                    i, len(content_ltks), len(title_tks), len(important_kwd),
+                )
+                doc_text = remove_redundant_spaces(" ".join(tks))
+                if len(doc_text) > 100:
+                    logging.debug("[DEBUG rerank_by_model] chunk id=%s, doc_text (first 100)=%s...", i, doc_text[:100])
+                else:
+                    logging.debug("[DEBUG rerank_by_model] chunk id=%s, doc_text=%s", i, doc_text)
 
         docs = [remove_redundant_spaces(" ".join(tks)) for tks in ins_tw]
-        print(f"[DEBUG rerank_by_model] docs sent to reranker: {len(docs)} docs")
-        for idx, doc in enumerate(docs[:2]):  # Print first 2
-            print(f"[DEBUG rerank_by_model] doc[{idx}] len={len(doc)}, full={doc}")
-            if len(doc) > 100:
-                print(f"[DEBUG rerank_by_model] doc[{idx}] (first 100)={doc[:100]}...")
-            else:
-                print(f"[DEBUG rerank_by_model] doc[{idx}]={doc}")
+        logging.debug("[DEBUG rerank_by_model] docs sent to reranker: %d docs", len(docs))
+        if debug_enabled:
+            for idx, doc in enumerate(docs[:2]):  # Log first 2
+                logging.debug("[DEBUG rerank_by_model] doc[%d] len=%d, full=%s", idx, len(doc), doc)
+                if len(doc) > 100:
+                    logging.debug("[DEBUG rerank_by_model] doc[%d] (first 100)=%s...", idx, doc[:100])
+                else:
+                    logging.debug("[DEBUG rerank_by_model] doc[%d]=%s", idx, doc)
 
         tksim = self.qryr.token_similarity(keywords, ins_tw)
-        print(f"[DEBUG rerank_by_model] tksim={tksim}")
+        logging.debug("[DEBUG rerank_by_model] tksim=%s", tksim)
         vtsim, _ = rerank_mdl.similarity(query, docs)
-        print(f"[DEBUG rerank_by_model] vtsim from reranker={vtsim}")
+        logging.debug("[DEBUG rerank_by_model] vtsim from reranker=%s", vtsim)
         ## For rank feature(tag_fea) scores.
         rank_fea = self._rank_feature_scores(rank_feature, sres)
-        print(f"[DEBUG rerank_by_model] rank_fea={rank_fea}")
+        logging.debug("[DEBUG rerank_by_model] rank_fea=%s", rank_fea)
 
         return tkweight * np.array(tksim) + vtweight * vtsim + rank_fea, tksim, vtsim
 

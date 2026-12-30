@@ -1,0 +1,68 @@
+# Financial Compliance Overlay Compose File for Project ② (RAGFlow + FastMCP :9386)
+#
+# Layer on top of docker/docker-compose.yml:
+#   docker compose \
+#     --env-file docker/.env \
+#     --env-file deploy/gcp/.env.finance \
+#     -f docker/docker-compose.yml \
+#     -f deploy/gcp/docker-compose.finance.yml \
+#     --profile elasticsearch --profile cpu up -d
+
+services:
+  ragflow-cpu:
+    environment:
+      - FINANCE_COMPLIANCE_ENABLED=${FINANCE_COMPLIANCE_ENABLED:-1}
+      - FINANCE_INTERNAL_HMAC_SECRET=${FINANCE_INTERNAL_HMAC_SECRET:-change-me-in-env-finance}
+    volumes:
+      - ../custom_finance:/ragflow/custom_finance:ro
+      - ../api/apps/restful_apis/document_api.py:/ragflow/api/apps/restful_apis/document_api.py:ro
+      - ../api/apps/restful_apis/chunk_api.py:/ragflow/api/apps/restful_apis/chunk_api.py:ro
+      - ../rag/nlp/search.py:/ragflow/rag/nlp/search.py:ro
+
+  ragflow-gpu:
+    environment:
+      - FINANCE_COMPLIANCE_ENABLED=${FINANCE_COMPLIANCE_ENABLED:-1}
+      - FINANCE_INTERNAL_HMAC_SECRET=${FINANCE_INTERNAL_HMAC_SECRET:-change-me-in-env-finance}
+    volumes:
+      - ../custom_finance:/ragflow/custom_finance:ro
+      - ../api/apps/restful_apis/document_api.py:/ragflow/api/apps/restful_apis/document_api.py:ro
+      - ../api/apps/restful_apis/chunk_api.py:/ragflow/api/apps/restful_apis/chunk_api.py:ro
+      - ../rag/nlp/search.py:/ragflow/rag/nlp/search.py:ro
+
+  compliance-mcp:
+    image: ${RAGFLOW_IMAGE:-infiniflow/ragflow:v0.25.6}
+    container_name: ragflow-compliance-mcp
+    entrypoint: ["/bin/bash", "-lc"]
+    command:
+      - >-
+        if [ -x /ragflow/.venv/bin/python ]; then PY=/ragflow/.venv/bin/python; else PY=python3; fi;
+        cd /ragflow && PYTHONPATH=/ragflow exec "$$PY" -m custom_finance.compliance_mcp_server
+    ports:
+      - "${COMPLIANCE_MCP_PORT:-9386}:9386"
+    environment:
+      - MCP_HOST=0.0.0.0
+      - MCP_PORT=9386
+      - RAGFLOW_BASE_URL=${RAGFLOW_INTERNAL_BASE_URL:-http://ragflow-cpu:9380}
+      - RAGFLOW_API_KEY=${RAGFLOW_API_KEY:-}
+      - RAGFLOW_DATASET_IDS=${RAGFLOW_DATASET_IDS:-}
+      - FINANCE_COMPLIANCE_ENABLED=${FINANCE_COMPLIANCE_ENABLED:-1}
+      - FINANCE_INTERNAL_HMAC_SECRET=${FINANCE_INTERNAL_HMAC_SECRET:-change-me-in-env-finance}
+      - LOG_LEVEL=${MCP_LOG_LEVEL:-INFO}
+      - TZ=${TZ:-Asia/Shanghai}
+    volumes:
+      - ../custom_finance:/ragflow/custom_finance:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:9386/health', timeout=3)\"",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - ragflow
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

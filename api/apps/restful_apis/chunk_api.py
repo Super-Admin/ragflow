@@ -61,6 +61,13 @@ from common.tag_feature_utils import validate_tag_features
 from rag.app.tag import label_question
 from rag.nlp import search
 from rag.prompts.generator import cross_languages, keyword_extraction
+from custom_finance.conflict_arbiter import (
+    arbitrate_chunks,
+    fetch_doc_meta_map_for_chunks,
+    is_finance_compliance_enabled,
+    parse_bool_flag,
+    resolve_enforced_doc_ids,
+)
 
 
 DOC_STOP_PARSING_INVALID_STATE_MESSAGE = "Can't stop parsing document that has not started or already completed"
@@ -249,6 +256,7 @@ async def retrieval_test(tenant_id):
     question = req["question"].strip() if isinstance(req["question"], str) else req["question"]
     if not question:
         return get_result(data={"total": 0, "chunks": [], "doc_aggs": {}})
+    original_question = question
     doc_ids = req.get("document_ids", [])
     use_kg = req.get("use_kg", False)
     toc_enhance = req.get("toc_enhance", False)
@@ -260,7 +268,25 @@ async def retrieval_test(tenant_id):
         for doc_id in doc_ids:
             if doc_id not in doc_ids_list:
                 return get_error_data_result(f"The datasets don't own the document {doc_id}")
-    if not doc_ids:
+    finance_compliance_enabled = is_finance_compliance_enabled()
+    include_historical = parse_bool_flag(req.get("include_historical"), default=False)
+    enable_conflict_arbitration = parse_bool_flag(req.get("enable_conflict_arbitration"), default=True)
+    caller_org_id = req.get("caller_org_id") or request.headers.get("X-Org-Id")
+    if finance_compliance_enabled:
+        doc_ids, is_blocked = resolve_enforced_doc_ids(
+            kb_ids=kb_ids,
+            requested_doc_ids=doc_ids or None,
+            metadata_condition=req.get("metadata_condition"),
+            caller_org_id=caller_org_id,
+            include_historical=include_historical,
+            question=original_question,
+            metas_provider=DocMetadataService.get_flatted_meta_by_kbs,
+            meta_filter_fn=meta_filter,
+            convert_conditions_fn=convert_conditions,
+        )
+        if is_blocked:
+            return get_result(data={"total": 0, "chunks": [], "doc_aggs": {}})
+    elif not doc_ids:
         metadata_condition = req.get("metadata_condition")
         if metadata_condition:
             metas = DocMetadataService.get_flatted_meta_by_kbs(kb_ids)
@@ -331,6 +357,18 @@ async def retrieval_test(tenant_id):
         if include_metadata:
             logging.info("sdk.retrieval reference_metadata enabled dataset_ids=%s fields=%s chunks=%s", kb_ids, sorted(metadata_fields) if metadata_fields else None, len(ranks["chunks"]))
             enrich_chunks_with_document_metadata(ranks["chunks"], metadata_fields)
+        if finance_compliance_enabled and enable_conflict_arbitration and ranks["chunks"]:
+            before_count = len(ranks["chunks"])
+            doc_meta_map = fetch_doc_meta_map_for_chunks(ranks["chunks"], kb_ids=kb_ids)
+            ranks["chunks"] = arbitrate_chunks(
+                ranks["chunks"],
+                question=original_question,
+                doc_meta_map=doc_meta_map,
+                include_historical=include_historical,
+            )
+            dropped_count = before_count - len(ranks["chunks"])
+            if dropped_count > 0:
+                ranks["total"] = 0 if not ranks["chunks"] else max(len(ranks["chunks"]), ranks.get("total", len(ranks["chunks"])) - dropped_count)
 
         key_mapping = {
             "chunk_id": "id",
