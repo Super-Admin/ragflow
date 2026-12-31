@@ -77,11 +77,25 @@ bash deploy/gcp/gcp_vm_bootstrap.sh --profile cpu
      up -d compliance-mcp
    ```
 
-### 4. Cost Control（闲置关机止损）
+### 4. Cost Control & Idle Auto-Shutdown（闲置自动优雅停机）
+
+一键安装 VM 机内空闲自动关机守卫（默认连续空闲 **120 分钟** 后自动优雅关机，支持 `--idle-minutes 45|90|120`；自动排除 127.0.0.1 健康检查与公网 401/404 爬虫，并在关机时保留 `restart: unless-stopped` 以便下次开机自动拉起 6 个容器）：
 
 ```bash
-# 停止 VM 暂停计费（保留磁盘与数据）
-gcloud compute instances stop zhishi-ragflow-vm --zone=asia-east1-b
+# 安装默认 120 分钟空闲自动关机（每 5 分钟巡检一次）
+sudo bash deploy/gcp/install_idle_autoshutdown.sh --idle-minutes 120
+
+# 查看干跑判定结果 / 日志
+sudo /usr/local/bin/zhishi-idle-watchdog.sh --dry-run
+tail -n 30 /var/log/zhishi-idle-watchdog.log
+
+# 临时通宵跑实验（挂保活锁暂停自动关机）
+touch /tmp/keep-alive
+# 恢复自动关机
+rm -f /tmp/keep-alive
+
+# 如需手动停机（保留磁盘与数据）
+gcloud compute instances stop zhishi-ragflow-vm --zone=us-central1-a
 ```
 
 ---
