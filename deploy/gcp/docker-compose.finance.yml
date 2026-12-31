@@ -15,9 +15,12 @@ services:
       - FINANCE_INTERNAL_HMAC_SECRET=${FINANCE_INTERNAL_HMAC_SECRET:-change-me-in-env-finance}
     volumes:
       - ../custom_finance:/ragflow/custom_finance:ro
+      - ../api/utils/pagination_utils.py:/ragflow/api/utils/pagination_utils.py:ro
       - ../api/apps/restful_apis/document_api.py:/ragflow/api/apps/restful_apis/document_api.py:ro
       - ../api/apps/restful_apis/chunk_api.py:/ragflow/api/apps/restful_apis/chunk_api.py:ro
       - ../rag/nlp/search.py:/ragflow/rag/nlp/search.py:ro
+      - ../rag/llm/embedding_model.py:/ragflow/rag/llm/embedding_model.py:ro
+      - ../rag/llm/rerank_model.py:/ragflow/rag/llm/rerank_model.py:ro
 
   ragflow-gpu:
     environment:
@@ -25,9 +28,12 @@ services:
       - FINANCE_INTERNAL_HMAC_SECRET=${FINANCE_INTERNAL_HMAC_SECRET:-change-me-in-env-finance}
     volumes:
       - ../custom_finance:/ragflow/custom_finance:ro
+      - ../api/utils/pagination_utils.py:/ragflow/api/utils/pagination_utils.py:ro
       - ../api/apps/restful_apis/document_api.py:/ragflow/api/apps/restful_apis/document_api.py:ro
       - ../api/apps/restful_apis/chunk_api.py:/ragflow/api/apps/restful_apis/chunk_api.py:ro
       - ../rag/nlp/search.py:/ragflow/rag/nlp/search.py:ro
+      - ../rag/llm/embedding_model.py:/ragflow/rag/llm/embedding_model.py:ro
+      - ../rag/llm/rerank_model.py:/ragflow/rag/llm/rerank_model.py:ro
 
   compliance-mcp:
     image: ${RAGFLOW_IMAGE:-infiniflow/ragflow:v0.25.6}
